@@ -1,12 +1,12 @@
 import { goToAuthPage } from '@client/auth';
 import { useDebounceValue } from '@client/hooks/useDebounceValue';
+import { useAvifState } from '@client/store/atoms';
 import { styled } from '@mui/material/styles';
 import {
   availableImageExtensions,
   availableImageExtensionWithContentType,
   defaultStoredImageExtension,
 } from '@syuchan1005/book-reader-common';
-import { useAvifState } from '@client/store/atoms';
 import { useAtomValue } from 'jotai';
 import {
   type CSSProperties,
@@ -126,7 +126,30 @@ const BookPageImage = (props: BookPageImageProps) => {
     [argDebounceWidth, argDebounceHeight],
   );
 
+  const page = useMemo(
+    () => ({ bookId, pageIndex, bookPageCount, noSave, useAvif, skip }),
+    [bookId, pageIndex, bookPageCount, noSave, useAvif, skip],
+  );
+  const [loaded, setLoaded] = useState<{
+    page: typeof page;
+    sourceSet: SourceSet;
+    width: number;
+    height: number;
+  }>();
+  // Keep the whole <picture> stable, including srcset. An original has no
+  // size-specific candidates and already covers any requested size.
+  const reusableSources =
+    loaded?.page === page &&
+    (loaded.sourceSet.sources.length === 0 ||
+      (requestImageWidth !== undefined && requestImageWidth <= loaded.width) ||
+      (requestImageHeight !== undefined && requestImageHeight <= loaded.height))
+      ? loaded.sourceSet
+      : undefined;
+
   const imageSourceSet = useMemo<SourceSet>(() => {
+    if (reusableSources) return reusableSources;
+
+    const { bookId, pageIndex, bookPageCount, noSave, useAvif } = page;
     if (
       [bookId, pageIndex, bookPageCount].findIndex(
         (a) => a === null || a === undefined,
@@ -184,15 +207,7 @@ const BookPageImage = (props: BookPageImageProps) => {
       imgSrc: `${defaultSrc}${suffix}`,
       sources,
     };
-  }, [
-    bookId,
-    pageIndex,
-    bookPageCount,
-    requestImageWidth,
-    requestImageHeight,
-    noSave,
-    useAvif,
-  ]);
+  }, [page, requestImageWidth, requestImageHeight, reusableSources]);
 
   const [imageState, setImageState] = useState<ImageStateType>(
     ImageState.LOADING,
@@ -246,7 +261,16 @@ const BookPageImage = (props: BookPageImageProps) => {
           alt={alt}
           width={argWidth}
           height={argHeight}
-          onLoad={() => setImageState(ImageState.LOADED)}
+          onLoad={({ currentTarget }) => {
+            setImageState(ImageState.LOADED);
+            const { naturalWidth, naturalHeight } = currentTarget;
+            setLoaded({
+              page,
+              sourceSet: imageSourceSet,
+              width: Math.max(naturalWidth, requestImageWidth ?? 0),
+              height: Math.max(naturalHeight, requestImageHeight ?? 0),
+            });
+          }}
           onError={() => {
             setImageState(ImageState.ERROR);
             if (isRetried) {
